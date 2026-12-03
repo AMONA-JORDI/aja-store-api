@@ -1,55 +1,103 @@
 "use strict";
 
-// Prévient le vendeur qu'une commande est PAYÉE et prête à livrer.
+// Prévient le vendeur sur WhatsApp (WhatsApp Cloud API de Meta) quand une commande est PAYÉE.
 // Appelée une seule fois par paiement (voir finalizeIfSuccess dans common.js).
-//
-// À BRANCHER : je n'ai pas le code de votre api/order existant, donc je ne sais pas
-// comment il envoie le message WhatsApp. Deux options :
-//   1) Définir NOTIFY_WEBHOOK_URL (Make, n8n, Zapier...) : on y POSTe {"text": "..."}.
-//   2) Remplacer le bloc "OPTION 2" par le même appel WhatsApp que dans api/order.
+// Réutilise les MÊMES variables que api/order.js : WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID,
+// WHATSAPP_TO, WHATSAPP_TEMPLATE_NAME, WHATSAPP_TEMPLATE_LANG, WHATSAPP_MODE, CURRENCY.
 
-function buildMessage(order, ctx) {
-    const lignes = [
-        "✅ PAIEMENT CONFIRMÉ (SasPay) — à livrer",
-        "",
-        `Produit : ${order.productName}`,
-        `Catégorie : ${order.categorie}${order.sousCategorie ? " • " + order.sousCategorie : ""}`,
-        `Quantité : ${order.quantity}`,
-        `Total : ${Number(order.total).toLocaleString("fr-FR")} ${order.currency}`,
-        "",
-        `Client : ${order.customer.name}`,
-        `Téléphone MoMo : ${order.customer.phone}`,
-        `E-mail : ${order.customer.email}`
-    ];
-    if (order.details && order.details.length) {
-        lignes.push("", "Infos de livraison :", ...order.details);
-    }
-    lignes.push("", `Réf. paiement : ${ctx.paymentId}`);
-    if (ctx.netAmount) lignes.push(`Net reçu : ${ctx.netAmount} ${ctx.currency || ""}`.trim());
-    return lignes.join("\n");
+const GRAPH_VERSION = "v21.0";
+
+// Meta refuse les retours à la ligne / tabulations dans les variables d'un modèle
+function clean(value, max = 200) {
+    const s = String(value ?? "")
+        .replace(/[\r\n\t]+/g, " ")
+        .replace(/ {2,}/g, " ")
+        .trim()
+        .slice(0, max);
+    return s || "-";
 }
 
 async function notifySeller(order, ctx) {
-    const text = buildMessage(order, ctx);
+    const {
+        WHATSAPP_TOKEN,
+        WHATSAPP_PHONE_NUMBER_ID,
+        WHATSAPP_TO,
+        WHATSAPP_TEMPLATE_NAME,
+        WHATSAPP_TEMPLATE_LANG = "fr",
+        WHATSAPP_MODE = "template",
+        CURRENCY = "FCFA"
+    } = process.env;
 
-    // OPTION 1 : webhook générique
-    const url = (process.env.NOTIFY_WEBHOOK_URL || "").trim();
-    if (url) {
-        const resp = await fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text, paymentId: ctx.paymentId, order }),
-            signal: AbortSignal.timeout(15000)
-        });
-        if (!resp.ok) throw new Error(`Notification vendeur : HTTP ${resp.status}`);
-        return;
+    if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_NUMBER_ID || !WHATSAPP_TO) {
+        console.error("Configuration WhatsApp incomplète : commande payée non notifiée, réf.", ctx.paymentId);
+        throw new Error("Configuration WhatsApp incomplète");
     }
 
-    // OPTION 2 : brancher ici votre envoi WhatsApp existant.
+    const montant = `${Number(order.total).toLocaleString("fr-FR")} ${CURRENCY}`;
+    const categorie = order.sousCategorie ? `${order.categorie} (${order.sousCategorie})` : order.categorie;
+    const infos = (order.details || []).map((d) => String(d).replace(/^-\s*/, ""));
+    const details = [`Quantité : ${order.quantity}`, `E-mail : ${order.customer.email}`, ...infos].join(" | ");
 
-    // Rien de configuré : on échoue bruyamment plutôt que de perdre une commande payée.
-    console.error("NOTIFICATION NON CONFIGURÉE — commande payée à traiter :\n" + text);
-    throw new Error("Aucun canal de notification vendeur configuré");
+    let body;
+    if (WHATSAPP_MODE === "text") {
+        // Tests uniquement : ne marche que dans les 24 h après un message de votre part
+        body = {
+            messaging_product: "whatsapp",
+            to: WHATSAPP_TO,
+            type: "text",
+            text: {
+                body: [
+                    "✅ Commande PAYÉE (SasPay) — à livrer",
+                    `Produit : ${order.productName}`,
+                    `Catégorie : ${categorie}`,
+                    `Montant : ${montant}`,
+                    `Client : ${order.customer.name}`,
+                    `Téléphone : ${order.customer.phone}`,
+                    `Détails : ${details}`,
+                    `Réf. paiement : ${ctx.paymentId}`
+                ].join("\n")
+            }
+        };
+    } else {
+        if (!WHATSAPP_TEMPLATE_NAME) throw new Error("WHATSAPP_TEMPLATE_NAME manquant");
+        // Même modèle et même ordre de variables que api/order.js (7 variables)
+        const params = [
+            clean(order.productName),
+            clean(categorie),
+            clean(montant),
+            clean(order.customer.name, 80),
+            clean(order.customer.phone, 30),
+            clean(details, 300),
+            clean(ctx.paymentId, 60)
+        ].map((text) => ({ type: "text", text }));
+
+        body = {
+            messaging_product: "whatsapp",
+            to: WHATSAPP_TO,
+            type: "template",
+            template: {
+                name: WHATSAPP_TEMPLATE_NAME,
+                language: { code: WHATSAPP_TEMPLATE_LANG },
+                components: [{ type: "body", parameters: params }]
+            }
+        };
+    }
+
+    const resp = await fetch(
+        `https://graph.facebook.com/${GRAPH_VERSION}/${WHATSAPP_PHONE_NUMBER_ID}/messages`,
+        {
+            method: "POST",
+            headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(15000)
+        }
+    );
+
+    if (!resp.ok) {
+        const detail = await resp.text();
+        console.error("Erreur WhatsApp API:", resp.status, detail, "réf.", ctx.paymentId);
+        throw new Error("Échec de l'envoi WhatsApp");
+    }
 }
 
-module.exports = { notifySeller, buildMessage };
+module.exports = { notifySeller };

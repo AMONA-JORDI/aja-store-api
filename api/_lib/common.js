@@ -105,6 +105,18 @@ async function redis(...command) {
     return json.result;
 }
 
+// Anti-abus : une demande de paiement fait apparaître une invite sur le téléphone du numéro saisi.
+async function rateLimited(key, max, windowSeconds) {
+    const k = `rl:${key}`;
+    const n = await redis("INCR", k);
+    if (n === 1) await redis("EXPIRE", k, windowSeconds);
+    return n > max;
+}
+
+function clientIp(req) {
+    return String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() || "unknown";
+}
+
 async function saveOrder(paymentId, order) {
     await redis("SET", `order:${paymentId}`, JSON.stringify(order), "EX", ORDER_TTL_SECONDS);
 }
@@ -165,6 +177,6 @@ async function finalizeIfSuccess(paymentId, order, verified) {
 
 module.exports = {
     env, applyCors, handlePreflight, send, readRawBody,
-    saspay, unwrap, redis, saveOrder, getOrder,
+    saspay, unwrap, redis, rateLimited, clientIp, saveOrder, getOrder,
     verifyPayment, finalizeIfSuccess, PAYMENT_ID_RE
 };

@@ -6,7 +6,7 @@
 
 const catalog = require("./_lib/catalog");
 const {
-    env, handlePreflight, send, saspay, unwrap, redis, saveOrder
+    env, handlePreflight, send, saspay, unwrap, redis, rateLimited, clientIp, saveOrder
 } = require("./_lib/common");
 
 function clean(value, max) {
@@ -29,7 +29,17 @@ module.exports = async (req, res) => {
     if (handlePreflight(req, res)) return;
     if (req.method !== "POST") return send(res, 405, { ok: false, error: "Méthode non autorisée" });
 
+    // Seul votre site peut appeler cette route depuis un navigateur (comme api/order.js)
+    const allowedOrigins = env("ALLOWED_ORIGIN").split(",").map(s => s.trim()).filter(Boolean);
+    if (allowedOrigins.length && !allowedOrigins.includes(req.headers.origin || "")) {
+        return send(res, 403, { ok: false, error: "Origine non autorisée" });
+    }
+
     try {
+        if (await rateLimited(`pay:${clientIp(req)}`, 8, 600)) {
+            return send(res, 429, { ok: false, error: "Trop de demandes, réessayez dans quelques minutes." });
+        }
+
         const b = (req.body && typeof req.body === "object") ? req.body : {};
 
         if (b.website) return send(res, 400, { ok: false, error: "Requête refusée" }); // anti-robot

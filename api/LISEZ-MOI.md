@@ -36,7 +36,7 @@ Le dépôt MoMo manuel est **retiré** : SasPay est maintenant le seul moyen de 
 - **Disponibilité** : le skill donne l'exemple MTN Bénin. Que SasPay supporte MTN dans votre pays, avec la devise `XAF` et le pays `CG`, doit être confirmé par le script de vérification. Sinon, le site ne pourra pas encaisser : sans dépôt manuel, il n'y a plus de solution de repli. Ne déployez pas avant d'avoir confirmé que SasPay fonctionne pour vous.
 - **Format du téléphone** : `normalizePhone` (api/saspay-pay.js) produit `+242` + numéro tel que saisi. Confirmez avec `/api-reference/reference/formats`.
 - **Forme de `data` dans le webhook** : le skill ne la détaille pas. `extractPaymentId` essaie `id` / `payment_id` ; testez avec « webhook.test » et la page webhook-logs.
-- **Notification vendeur** : je n'ai pas votre `api/order`. Définissez `NOTIFY_WEBHOOK_URL`, ou collez ici le code WhatsApp de `api/order` pour que je le branche dans `api/_lib/notify.js`.
+- **Notification vendeur** : `api/_lib/notify.js` envoie le message WhatsApp avec les mêmes variables et le même modèle que `api/order.js`. Non testé avec la vraie API de Meta.
 - **Réseaux avec code OTP** (`otp_required`) : non gérés.
 - Testé : le flux serveur avec des appels simulés (montant recalculé côté serveur, clé d'idempotence, signature webhook valide/invalide/expirée, une seule notification). Pas testé : les vrais appels SasPay, ni le rendu dans un navigateur.
 
