@@ -1,7 +1,0 @@
-{
-  "name": "aja-store-api",
-  "version": "1.0.0",
-  "private": true,
-  "description": "Fonction serverless qui envoie les commandes d'AJA's Store sur WhatsApp (Cloud API)",
-  "engines": { "node": ">=18" }
-}
