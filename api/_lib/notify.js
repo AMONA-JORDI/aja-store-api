@@ -37,7 +37,9 @@ function buildMessage(order, ctx, currency) {
         lines.push("", "Infos de livraison :", ...order.details);
     }
     lines.push("", `Réf. paiement SasPay : ${ctx.paymentId}`);
+    if (ctx.charged) lines.push(`Débité au client : ${ctx.charged} ${ctx.currency || ""}`.trim());
     if (ctx.netAmount) lines.push(`Net reçu : ${ctx.netAmount} ${ctx.currency || ""}`.trim());
+    if (order.feeMode) lines.push(`Frais de paiement : ${order.feeMode === "ADD_ON" ? "payés par le client" : "à votre charge"}`);
 
     return { subject, text: lines.join("\n") };
 }

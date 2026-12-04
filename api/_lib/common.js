@@ -6,7 +6,8 @@
 const { notifySeller } = require("./notify");
 
 const API_BASE = "https://api.saspay.me/api/v1";
-const ORDER_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 jours
+// Conservation des données de commande : 7 jours, puis suppression automatique (voir conditions.html)
+const ORDER_TTL_SECONDS = 60 * 60 * 24 * 7;
 
 function env(name) {
     return (process.env[name] || "").trim();
@@ -119,6 +120,15 @@ function clientIp(req) {
 
 async function saveOrder(paymentId, order) {
     await redis("SET", `order:${paymentId}`, JSON.stringify(order), "EX", ORDER_TTL_SECONDS);
+    // Index des commandes récentes (page d'administration) : nettoyé au-delà de 7 jours
+    const now = Date.now();
+    await redis("ZADD", "orders:index", String(now), paymentId);
+    await redis("ZREMRANGEBYSCORE", "orders:index", "-inf", String(now - ORDER_TTL_SECONDS * 1000));
+}
+
+async function listRecentOrderIds(limit = 50) {
+    const ids = await redis("ZREVRANGE", "orders:index", "0", String(limit - 1));
+    return Array.isArray(ids) ? ids : [];
 }
 
 async function getOrder(paymentId) {
@@ -146,7 +156,8 @@ async function verifyPayment(paymentId) {
     return {
         status: String(d.status || "").toUpperCase(), // PENDING | SUCCESS | FAILED
         currency: d.currency || "",
-        netAmount: d.net_amount || ""
+        netAmount: d.net_amount || "",
+        charged: d.charged || ""
     };
 }
 
@@ -166,7 +177,7 @@ async function finalizeIfSuccess(paymentId, order, verified) {
     if (first !== "OK") return { notified: false, reason: "already_done" };
 
     try {
-        await notifySeller(order, { paymentId, netAmount: verified.netAmount, currency: verified.currency });
+        await notifySeller(order, { paymentId, netAmount: verified.netAmount, charged: verified.charged, currency: verified.currency });
     } catch (err) {
         // On libère le verrou : le prochain passage (webhook relancé, nouveau polling) réessaiera.
         await redis("DEL", `delivered:${paymentId}`).catch(() => {});
@@ -177,6 +188,6 @@ async function finalizeIfSuccess(paymentId, order, verified) {
 
 module.exports = {
     env, applyCors, handlePreflight, send, readRawBody,
-    saspay, unwrap, redis, rateLimited, clientIp, saveOrder, getOrder,
+    saspay, unwrap, redis, rateLimited, clientIp, saveOrder, getOrder, listRecentOrderIds,
     verifyPayment, finalizeIfSuccess, PAYMENT_ID_RE
 };

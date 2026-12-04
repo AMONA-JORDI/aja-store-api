@@ -4,7 +4,7 @@
 // Le navigateur envoie le produit, la quantité et les infos client. Le MONTANT est
 // recalculé ici depuis le catalogue serveur : un client ne peut pas payer moins.
 
-const catalog = require("./_lib/catalog");
+const { getProduct } = require("./_lib/produits");
 const {
     env, handlePreflight, send, saspay, unwrap, redis, rateLimited, clientIp, saveOrder
 } = require("./_lib/common");
@@ -49,7 +49,13 @@ module.exports = async (req, res) => {
             return send(res, 400, { ok: false, error: "Requête invalide (clé manquante)" });
         }
 
-        const product = catalog[String(b.productId)];
+        let product;
+        try {
+            product = await getProduct(b.productId);
+        } catch (err) {
+            console.error("Catalogue indisponible", err && err.message);
+            return send(res, 503, { ok: false, error: "Catalogue momentanément indisponible. Réessayez dans un instant." });
+        }
         if (!product) return send(res, 400, { ok: false, error: "Produit introuvable" });
 
         const quantity = Number.parseInt(b.quantity, 10);
@@ -76,7 +82,8 @@ module.exports = async (req, res) => {
         }
         const currency = env("SASPAY_CURRENCY") || "XAF";
         const country = env("SASPAY_COUNTRY") || "CG";
-        const feeMode = (env("SASPAY_FEE_MODE") || "DEDUCTED").toUpperCase();
+        // ADD_ON (défaut) : les frais de paiement sont payés par le client en plus du prix. DEDUCTED : à votre charge.
+        const feeMode = (env("SASPAY_FEE_MODE") || "ADD_ON").toUpperCase();
         if (!["ADD_ON", "DEDUCTED"].includes(feeMode)) {
             console.error("SASPAY_FEE_MODE doit valoir ADD_ON ou DEDUCTED");
             return send(res, 503, { ok: false, error: "Paiement en ligne indisponible." });
@@ -139,6 +146,7 @@ module.exports = async (req, res) => {
             unitPrice: product.prix,
             total,
             currency,
+            feeMode,
             customer: { name, phone, email },
             details,
             createdAt: new Date().toISOString()
